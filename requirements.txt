@@ -1,0 +1,18 @@
+# Requirements for DataFrame Semantic Search Tool
+# Core data handling
+pandas>=2.0.0
+numpy>=1.24.0
+openpyxl>=3.1.0
+
+# Embeddings & semantic search
+sentence-transformers>=2.6.0
+scikit-learn>=1.3.0
+
+# Fuzzy matching for typo tolerance
+rapidfuzz>=3.6.0
+
+# HTTP requests (Hugging Face API)
+requests>=2.31.0
+
+# Environment variable support (optional but recommended)
+python-dotenv>=1.0.0
