@@ -1,0 +1,37 @@
+[
+  {
+    "question": "Find remtoe prodct manager jobs with kubernets experience",
+    "expected_job_ids": [],
+    "note": "typos in mode, title and skill"
+  },
+  {
+    "question": "remote product manager roles that need kubernetes",
+    "expected_job_ids": [],
+    "note": "same intent, clean spelling: should return the same jobs as the question above"
+  },
+  {
+    "question": "software engineer jobs in pune",
+    "expected_job_ids": [],
+    "note": "location + title"
+  },
+  {
+    "question": "hybrid roles using python and django",
+    "expected_job_ids": [],
+    "note": "work mode + skills"
+  },
+  {
+    "question": "ui/ux designer openings",
+    "expected_job_ids": [],
+    "note": "title only"
+  },
+  {
+    "question": "jobs where I would build dashboards for business teams",
+    "expected_job_ids": [],
+    "note": "no filter words at all, pure semantic search"
+  },
+  {
+    "question": "onsite airline pilot jobs in mumbai",
+    "expect_no_results": true,
+    "note": "a role that is not in the sheet: the system should return nothing"
+  }
+]

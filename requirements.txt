@@ -1,0 +1,12 @@
+pandas>=2.0
+numpy>=1.24
+openpyxl>=3.1
+sentence-transformers>=2.6
+rapidfuzz>=3.6
+requests>=2.31
+python-dotenv>=1.0
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2.0
+# Optional, for INDEX_BACKEND=faiss on large datasets:
+# faiss-cpu>=1.8
