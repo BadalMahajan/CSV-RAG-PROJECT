@@ -1,97 +1,72 @@
-# def filter_rows(rows: list[dict], filters: dict) -> list[dict]:
-#     """
-#     Filter rows based on metadata before semantic retrieval.
-#     filters: e.g. {"Location": "Remote", "Job Title": "Product Manager"}
-#     """
-#     filtered = rows
-#     for key, value in filters.items():
-#         filtered = [row for row in filtered if row.get(key) and value.lower() in str(row[key]).lower()]
-#     return filtered
+"""Two-level retrieval: rank whole jobs (parents), then pick the best evidence chunks inside each job."""
+from __future__ import annotations
 
+import logging
+from dataclasses import dataclass
+from typing import Optional
 
-from typing import List, Tuple
 import numpy as np
 
-from rapidfuzz import fuzz
+from src.chunking import Chunk
+from src.embeddings import Embedder, embed_corpus
+from src.vector_index import NumpyIndex, make_index
 
-def filter_rows(rows, filters, threshold=80):
-    if not filters:
-        return rows
+logger = logging.getLogger(__name__)
 
-    filtered = []
 
-    for row in rows:
-        match = True
-        for key, value in filters.items():
+@dataclass
+class RetrievedJob:
+    row_id: int
+    score: float
+    evidence: list[str]  # child chunk texts, or the parent text if the job has no children
 
-            if key not in row:
-                continue
 
-            if isinstance(value, list):  # skills
-                row_val = str(row.get(key, "")).lower()
-                if not any(fuzz.partial_ratio(v, row_val) >= threshold for v in value):
-                    match = False
-                    break
+class HierarchicalRetriever:
+    def __init__(
+        self,
+        parents: list[Chunk],
+        children: list[Chunk],
+        embedder: Embedder,
+        backend: str = "numpy",
+        cache_dir: Optional[str] = None,
+    ):
+        if not parents:
+            raise ValueError("Cannot build a retriever with no jobs")
+        if any(p.row_id != i for i, p in enumerate(parents)):
+            raise ValueError("parents[i] must belong to row i")
+
+        self._parents = parents
+        self._children = children
+        self._embedder = embedder
+
+        # Embedded once, at start-up (and cached on disk if cache_dir is set).
+        self._parent_index = make_index(embed_corpus(embedder, [p.text for p in parents], cache_dir), backend)
+        self._child_index = NumpyIndex(embed_corpus(embedder, [c.text for c in children], cache_dir))
+
+        # row_id -> positions of that job's children, built once instead of scanned per query.
+        by_row: dict[int, list[int]] = {}
+        for pos, child in enumerate(children):
+            by_row.setdefault(child.row_id, []).append(pos)
+        self._children_by_row = {row: np.asarray(ids) for row, ids in by_row.items()}
+
+        logger.info("Indexed %d jobs and %d child chunks", len(parents), len(children))
+
+    def retrieve(
+        self,
+        query: str,
+        allowed_rows: Optional[np.ndarray] = None,
+        top_k_parents: int = 5,
+        top_k_children: int = 2,
+    ) -> list[RetrievedJob]:
+        query_vec = self._embedder.embed([query])[0]
+        results = []
+        for row_id, score in self._parent_index.search(query_vec, top_k_parents, allowed=allowed_rows):
+            child_ids = self._children_by_row.get(row_id)
+            if child_ids is None:
+                # A job with no skills/summary text still has its parent chunk (bug 5).
+                evidence = [self._parents[row_id].text]
             else:
-                if fuzz.partial_ratio(str(value).lower(), str(row[key]).lower()) < threshold:
-                    match = False
-                    break
-
-        if match:
-            filtered.append(row)
-
-    # SAFETY FALLBACK
-    return filtered if filtered else rows
-
-
-
-class Retriever:
-    """
-    Simple in-memory retriever using cosine similarity.
-    """
-
-    def __init__(self, documents: List[str], embeddings: List[List[float]]):
-        if not documents or not embeddings:
-            raise ValueError("Documents and embeddings must not be empty.")
-
-        if len(documents) != len(embeddings):
-            raise ValueError("Documents and embeddings size mismatch.")
-
-        self.documents = documents
-        self.embeddings = np.array(embeddings)
-
-    def _cosine_similarity(self, query_embedding: np.ndarray) -> np.ndarray:
-        """
-        Compute cosine similarity between query embedding and all document embeddings.
-        """
-        doc_norms = np.linalg.norm(self.embeddings, axis=1)
-        query_norm = np.linalg.norm(query_embedding)
-
-        if query_norm == 0:
-            raise ValueError("Query embedding norm is zero.")
-
-        similarities = np.dot(self.embeddings, query_embedding) / (
-            doc_norms * query_norm
-        )
-        return similarities
-
-    def retrieve(self, query_embedding: List[float], top_k: int = 5) -> List[Tuple[str, float]]:
-        """
-        Retrieve top-k most similar documents.
-
-        Args:
-            query_embedding (List[float]): Embedding of the query
-            top_k (int): Number of documents to retrieve
-
-        Returns:
-            List[Tuple[str, float]]: (document, similarity score)
-        """
-        if top_k <= 0:
-            raise ValueError("top_k must be greater than zero.")
-
-        query_embedding = np.array(query_embedding)
-
-        scores = self._cosine_similarity(query_embedding)
-        top_indices = np.argsort(scores)[::-1][:top_k]
-
-        return [(self.documents[i], float(scores[i])) for i in top_indices]
+                hits = self._child_index.search(query_vec, top_k_children, allowed=child_ids)
+                evidence = [self._children[i].text for i, _ in hits]
+            results.append(RetrievedJob(row_id=row_id, score=score, evidence=evidence))
+        return results

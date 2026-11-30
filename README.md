@@ -1,175 +1,99 @@
-# CSV / Excel Based Hybrid RAG System (Advanced)
+# Job Search RAG over CSV / Excel
 
-This project implements an **advanced Retrieval-Augmented Generation (RAG)** pipeline over structured CSV/XLSX job data.  
-It combines **automatic metadata extraction**, **fuzzy filtering**, and **hierarchical semantic retrieval** with an **open-source LLM via Hugging Face API**.
+Ask questions about a spreadsheet of job postings in plain English, typos included:
 
-The system is designed to be **typo-tolerant, scalable, and production-inspired**, while remaining easy to run locally.
+```
+python main.py "Find remtoe prodct manager jobs with kubernets experience"
 
----
+# example output (IDs and companies depend on your sheet)
 
-## 🚀 Key Features
+Filters: {'work_modes': ['remote'], 'titles': ['product manager'], 'skills': ['kubernetes']}
 
-- 📄 Load structured data from **CSV / Excel**
-- 🧠 **Automatic metadata extraction** from natural language queries
-- ✍️ **Typo-tolerant filtering** using fuzzy matching
-- 🔍 **Hierarchical retrieval**
-  - Parent-level (job-level)
-  - Child-level (skills, responsibilities, descriptions)
-- 🔗 **Hybrid RAG**
-  - Metadata filtering + semantic similarity
-- 🤖 Open-source LLM via **Hugging Face Chat API**
-- 💾 No vector database required (in-memory embeddings)
-- ⚡ Fast, lightweight, and portfolio-ready
+- J-014 | Product Manager | Acme Cloud: needs Kubernetes, Docker and AWS for a remote platform team
+```
 
----
+## How it works
 
-## 🧠 Architecture Overview
+```
+question
+  -> QueryParser      fuzzy-match work mode, location, title, skills (vocabulary built from the data)
+  -> filter_rows      keep rows that satisfy every filter (empty result = "no jobs found", no LLM call)
+  -> retriever        1. rank whole jobs (parent chunks) inside the filtered rows
+                      2. pick the best evidence chunks (skills, summary, responsibilities) per job
+  -> drop weak hits   jobs below MIN_SCORE are removed, so unrelated questions return nothing
+  -> LLM              answers only from the retrieved jobs, citing Job IDs
+```
 
-User Query
-↓
-Automatic Filter Extraction
-↓
-Soft Metadata Filtering (Fuzzy)
-↓
-Parent Embedding Retrieval
-↓
-Child Chunk Semantic Retrieval
-↓
-Context Assembly
-↓
-Hugging Face LLM Response
+Embeddings are computed once at start-up and cached in `.cache/`, so queries only embed the question.
 
-yaml
-Copy code
+| Module | Responsibility |
+|---|---|
+| `src/loader.py` | Read CSV/XLSX, clean empty cells, check required columns |
+| `src/schema.py` | Column names in one place |
+| `src/chunking.py` | Parent and child chunks; every child carries the job header |
+| `src/embeddings.py` | Sentence-Transformers embedder and the on-disk embedding cache |
+| `src/vector_index.py` | NumPy (default) or FAISS index, both support restricting to allowed ids |
+| `src/query_parser.py` | Extract filters from the question |
+| `src/filters.py` | Apply filters to rows |
+| `src/retriever.py` | Two-level parent/child retrieval |
+| `src/prompts.py` | System and user prompts |
+| `src/llm.py` | Gemini and Hugging Face clients behind one interface, with timeout and retries |
+| `src/pipeline.py` | Wires the steps together |
 
----
-
-## 📂 Project Structure
-
-CSV-RAG-PROJECT/
-│
-├── data/
-│ └── Jobs_Data.xlsx
-│
-├── src/
-│ ├── loader.py # Load CSV / XLSX data
-│ ├── formatter.py # Parent & child chunk formatting
-│ ├── embeddings.py # SentenceTransformer embeddings
-│ ├── retriever.py # Fuzzy metadata + vector retrieval
-│ ├── query_parser.py # Auto filter extraction from queries
-│ └── rag.py # Main RAG pipeline
-│
-├── main.py # Entry point
-├── requirements.txt
-└── README.md
-
-yaml
-Copy code
-
----
-
-## 🛠️ Installation
-
-### 1️⃣ Clone the repository
+## Setup
 
 ```bash
-git clone https://github.com/your-username/CSV-RAG-PROJECT.git
-cd CSV-RAG-PROJECT
-2️⃣ Create a virtual environment
-bash
-Copy code
 python -m venv venv
-source venv/bin/activate   # Linux / Mac
-venv\Scripts\activate      # Windows
-3️⃣ Install dependencies
-bash
-Copy code
-pip install -r requirements.txt
-🔑 Hugging Face API Setup
-This project uses the Hugging Face Chat Completion API.
+source venv/bin/activate          # Windows: venv\Scripts\activate
+pip install -r requirements-dev.txt
+cp .env.example .env              # then put your Gemini key in GEMINI_API_KEY
+```
 
-Set your API token
-Windows (PowerShell):
+## Choosing the LLM
 
-powershell
-Copy code
-setx HF_TOKEN "your_huggingface_api_key"
-Linux / Mac:
+The default is Google Gemini (`LLM_PROVIDER=gemini`), using a free key from https://aistudio.google.com/apikey.
+Set `LLM_PROVIDER=huggingface` and `HF_TOKEN` to use Hugging Face instead. Nothing else changes:
+the pipeline only knows the `LLMClient` interface.
 
-bash
-Copy code
-export HF_TOKEN="your_huggingface_api_key"
-Restart your terminal after setting the variable.
+## Run
 
-▶️ Running the Project
-bash
-Copy code
-python main.py
-Example Query
-text
-Copy code
-Find remtoe prodct manager jobs with kubernets experience
-✔ Typos allowed
-✔ No manual filters required
-✔ Automatically extracts:
+```bash
+python main.py "hybrid python django jobs in pune"
+python main.py "data analyst roles" --retrieval-only      # no LLM call, shows scores
+uvicorn api:app --reload                                   # API docs at http://127.0.0.1:8000/docs
+```
 
-Location
+Docker:
 
-Job Title
+```bash
+docker build -t job-rag .
+docker run -p 8000:8000 --env-file .env job-rag
+```
 
-Skills
+## Evaluation
 
-🧪 Sample Output
-text
-Copy code
-AUTO FILTERS: {'Location': 'Remote', 'Job Title': 'Product Manager', 'Skills': ['kubernetes']}
+`eval/eval_set.json` holds hand-labelled questions with the Job IDs that should come back.
+The script runs each question with and without metadata filtering:
 
-- Product manager role requiring Kubernetes, Docker, and AWS
-- Product manager role requiring Django, Kubernetes, and AWS
-🧠 Why No Vector Database?
-This project uses in-memory embeddings instead of a vector database.
+```bash
+python -m eval.run_eval --show-details
+```
 
-Reasons:
-Dataset size is small-to-medium
+| Setup | hit@3 | MRR | no-match accuracy |
+|---|---|---|---|
+| Semantic only | _fill in_ | _fill in_ | _fill in_ |
+| Filters + semantic | _fill in_ | _fill in_ | _fill in_ |
 
-Faster setup and portability
+## Tests
 
-Clear demonstration of retrieval logic
+```bash
+pytest
+```
 
-Easier for reviewers to run locally
+The tests use a small fake embedder and a fake LLM, so they run offline in under a second.
 
-The architecture can be easily extended to FAISS, Qdrant, or Weaviate for large-scale deployments.
+## Limitations and next steps
 
-🏆 What This Project Demonstrates
-Real-world Hybrid RAG architecture
-
-Query understanding & metadata extraction
-
-Typo-tolerant retrieval
-
-Hierarchical semantic search
-
-Practical LLM grounding
-
-Clean, modular code design
-
-This goes beyond basic “CSV + embeddings” demos and reflects production-aware AI system design.
-
-🔮 Possible Extensions
-Embedding persistence to disk
-
-Vector DB integration (FAISS / Qdrant)
-
-Result confidence scoring
-
-Streamlit or FastAPI UI
-
-LLM-based filter normalization
-
-📜 License
-This project is open-source and free to use for learning and portfolio purposes.
-
-yaml
-Copy code
-
----
+- Within one filter type, any value may match (a job with Python *or* Django passes a "python django" query). Requiring all skills is stricter but returns fewer results.
+- `MIN_SCORE` depends on the embedding model; re-tune it with the eval set if you change models.
+- The filter vocabulary is exact values from the sheet; synonyms like "k8s" for Kubernetes are not handled yet.

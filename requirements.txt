@@ -1,18 +1,12 @@
-# Requirements for DataFrame Semantic Search Tool
-# Core data handling
-pandas>=2.0.0
-numpy>=1.24.0
-openpyxl>=3.1.0
-
-# Embeddings & semantic search
-sentence-transformers>=2.6.0
-scikit-learn>=1.3.0
-
-# Fuzzy matching for typo tolerance
-rapidfuzz>=3.6.0
-
-# HTTP requests (Hugging Face API)
-requests>=2.31.0
-
-# Environment variable support (optional but recommended)
-python-dotenv>=1.0.0
+pandas>=2.0
+numpy>=1.24
+openpyxl>=3.1
+sentence-transformers>=2.6
+rapidfuzz>=3.6
+requests>=2.31
+python-dotenv>=1.0
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2.0
+# Optional, for INDEX_BACKEND=faiss on large datasets:
+# faiss-cpu>=1.8
